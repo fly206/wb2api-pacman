@@ -1,0 +1,5 @@
+# GitHub Pages / local build artifacts
+out/
+pkgbuild/*/src/
+pkgbuild/*/pkg/
+*.pkg.tar.zst

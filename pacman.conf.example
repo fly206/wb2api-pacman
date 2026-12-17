@@ -1,0 +1,5 @@
+# Replace <OWNER>/<REPO> with your GitHub repository, e.g.
+#   Server = https://misakano7545.github.io/wb2api-pacman/$arch
+[wb2api]
+SigLevel = Optional TrustAll
+Server = https://<OWNER>.github.io/<REPO>/$arch

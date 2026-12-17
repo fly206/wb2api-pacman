@@ -1,0 +1,102 @@
+name: Build pacman repo
+
+on:
+  schedule:
+    # daily at 04:23 UTC
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: misakano7545/workbuddy2api-panel
+  REPO_NAME: wb2api
+  PKGDIR: pkgbuild/workbuddy2api-panel
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+      options: --user root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare Arch toolchain
+        run: |
+          set -euo pipefail
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm --needed git curl pacman-contrib go
+
+      - name: Create build user
+        run: |
+          set -euo pipefail
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Detect upstream tag
+        id: detect
+        run: |
+          set -euo pipefail
+          tag=$(git ls-remote --tags --refs "https://github.com/${UPSTREAM_REPO}.git" \
+            | awk '{print $2}' | sed 's|refs/tags/||' \
+            | grep -E '^v[0-9]' | sort -V | tail -n1)
+          version="${tag#v}"
+          current=$(sed -n 's/^pkgver=//p' "${PKGDIR}/PKGBUILD")
+          echo "upstream tag: ${tag}, version: ${version}, current pkgver: ${current}"
+          skip=false
+          if [ "${version}" = "${current}" ] && [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            skip=true
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "skip=${skip}" >> "$GITHUB_OUTPUT"
+
+      - name: Update PKGBUILD
+        if: steps.detect.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          chmod +x scripts/*.sh
+          runuser -u builder -- env HOME=/home/builder bash -c \
+            "cd '$GITHUB_WORKSPACE' && ./scripts/update-pkgbuild.sh '${{ steps.detect.outputs.version }}' '$PKGDIR'"
+
+      - name: Build package
+        if: steps.detect.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          runuser -u builder -- env HOME=/home/builder bash -c \
+            "cd '$GITHUB_WORKSPACE/$PKGDIR' && makepkg --noconfirm --cleanbuild --force"
+
+      - name: Create pacman repo
+        if: steps.detect.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          ./scripts/make-repo.sh "$PKGDIR" out/x86_64
+
+      - name: Publish to gh-pages
+        if: steps.detect.outputs.skip != 'true'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./out
+          publish_branch: gh-pages
+          force_orphan: true
+          user_name: github-actions[bot]
+          user_email: 41898282+github-actions[bot]@users.noreply.github.com
+
+      - name: Commit PKGBUILD update
+        if: steps.detect.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${PKGDIR}/PKGBUILD" "${PKGDIR}/.SRCINFO"
+          if git diff --cached --quiet; then
+            echo "no PKGBUILD change to commit"
+          else
+            git commit -m "chore: update workbuddy2api-panel to ${{ steps.detect.outputs.version }}"
+            git push
+          fi
