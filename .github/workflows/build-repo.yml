@@ -21,15 +21,22 @@ jobs:
       image: archlinux:base-devel
       options: --user root
     steps:
+      # actions/checkout needs git >= 2.18 inside the container; without it,
+      # checkout falls back to a REST archive and creates no .git directory.
+      - name: Install git
+        run: |
+          set -euo pipefail
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm --needed git
+
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Prepare Arch toolchain
         run: |
           set -euo pipefail
-          pacman-key --init
-          pacman-key --populate archlinux
-          pacman -Syu --noconfirm --needed git curl pacman-contrib go
+          pacman -Syu --noconfirm --needed curl pacman-contrib go
 
       - name: Create build user
         run: |
