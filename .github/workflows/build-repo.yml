@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-repo-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   UPSTREAM_REPO: misakano7545/workbuddy2api-panel
   REPO_NAME: wb2api
@@ -32,6 +36,11 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # A rerun keeps the event's original head_sha; check out current main
+          # instead so the PKGBUILD commit is not built on a stale base.
+          ref: main
+          fetch-depth: 0
 
       - name: Prepare Arch toolchain
         run: |
@@ -96,14 +105,26 @@ jobs:
 
       - name: Commit PKGBUILD update
         if: steps.detect.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.detect.outputs.version }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          if git show "origin/main:${PKGDIR}/PKGBUILD" | grep -Fqx "pkgver=${VERSION}"; then
+            echo "origin/main already has pkgver=${VERSION}; nothing to commit"
+            exit 0
+          fi
           git add "${PKGDIR}/PKGBUILD" "${PKGDIR}/.SRCINFO"
           if git diff --cached --quiet; then
             echo "no PKGBUILD change to commit"
-          else
-            git commit -m "chore: update workbuddy2api-panel to ${{ steps.detect.outputs.version }}"
-            git push
+            exit 0
           fi
+          git commit -m "chore: update workbuddy2api-panel to ${VERSION}"
+          if ! git pull --rebase origin main; then
+            echo "::error::rebase onto origin/main failed; aborting without pushing. Resolve conflicts manually." >&2
+            git rebase --abort || true
+            exit 1
+          fi
+          git push origin HEAD:main
